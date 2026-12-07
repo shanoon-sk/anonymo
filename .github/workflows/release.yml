@@ -121,9 +121,18 @@ jobs:
         working-directory: release
         run: |
           # Checksums last: the download page shows them, so they mark the release complete.
+          # R2 has refused CompleteMultipartUpload with InvalidPart (v0.1.6, twice in a row). Fewer, larger
+          # parts and a retry of the whole file get past it; a retry overwrites the same key.
+          aws configure set default.s3.multipart_chunksize 64MB
+          aws configure set default.s3.max_concurrent_requests 4
           for f in "Anonymo-Setup-$VERSION.exe.blockmap" "Anonymo-Setup-$VERSION.exe" "Anonymo-$VERSION-arm64.dmg" latest.yml SHA256SUMS.txt; do
-            aws s3 cp "$f" "s3://anonymo/v$VERSION/$f" --endpoint-url "$R2_ENDPOINT" --only-show-errors \
-              --content-disposition "attachment; filename=\"$f\""
+            for attempt in 1 2 3; do
+              aws s3 cp "$f" "s3://anonymo/v$VERSION/$f" --endpoint-url "$R2_ENDPOINT" --only-show-errors \
+                --content-disposition "attachment; filename=\"$f\"" && break
+              [ "$attempt" = 3 ] && { echo "::error::upload of $f failed 3 times"; exit 1; }
+              echo "::warning::upload of $f failed (attempt $attempt), retrying"
+              sleep 15
+            done
           done
 
       # Only now, with every file in place, do /windows, /mac and the update feeds move to the new version.
