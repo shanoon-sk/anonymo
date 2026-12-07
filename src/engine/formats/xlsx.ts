@@ -87,17 +87,19 @@ function inlineCell(c: Cell, text: string): string {
   return `<c${attrs} t="inlineStr"><is><t xml:space="preserve">${encodeXml(text)}</t></is></c>`
 }
 
-export async function loadXlsx(buf: Uint8Array): Promise<DocumentAdapter> {
+export async function loadXlsx(buf: Uint8Array, opts: { images?: boolean } = {}): Promise<DocumentAdapter> {
   const pkg = await OoxmlPackage.load(buf)
   if (!pkg.zip.file('xl/workbook.xml')) throw new Error('Súbor nie je platný zošit Excel (.xlsx).')
   const warnings: string[] = []
 
   await pkg.scrubDocProps()
   // Logos and signatures: the pictures go, their frames stay with a placeholder (alt text "[OBRAZOK]").
-  const images = await pkg.removeImages()
-  await pkg.labelPictures(/^xl\/drawings\/.*\.xml$/, /<xdr:pic\b[\s\S]*?<\/xdr:pic>/g)
-  await pkg.replaceAttrs(/^xl\/drawings\/.*\.vml$/, ['o:title'], '')
-  if (images) warnings.push(imagesRemovedWarning(images))
+  if (opts.images ?? true) {
+    const images = await pkg.removeImages()
+    await pkg.labelPictures(/^xl\/drawings\/.*\.xml$/, /<xdr:pic\b[\s\S]*?<\/xdr:pic>/g)
+    await pkg.replaceAttrs(/^xl\/drawings\/.*\.vml$/, ['o:title'], '')
+    if (images) warnings.push(imagesRemovedWarning(images))
+  }
   // Comment authors / threaded-comment people
   for (const f of pkg.files(/^xl\/comments\d*\.xml$/)) {
     const xml = await pkg.read(f)

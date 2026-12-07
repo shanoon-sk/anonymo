@@ -5,6 +5,8 @@ import type { UpdateInfo } from './update'
 export interface Preferences {
   types: EntityType[]
   outDir: string | null
+  /** Every type that existed when `types` was saved (to tell "unticked" from "did not exist yet"). */
+  known?: EntityType[]
 }
 
 /** API exposed to the renderer via contextBridge (window.anonymo). */

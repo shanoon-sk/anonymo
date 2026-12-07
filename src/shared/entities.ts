@@ -24,6 +24,7 @@ export const ENTITY_TYPES = [
   'VIN',
   'ZMLUVA',
   'FAKTURA',
+  'OBRAZOK',
   'VLASTNE'
 ] as const
 
@@ -88,8 +89,20 @@ export const ENTITY_GROUPS: EntityGroup[] = [
       { type: 'ZMLUVA', label: 'Číslo zmluvy', hint: 'zmluva č. 2024/015', defaultOn: false },
       { type: 'FAKTURA', label: 'Číslo faktúry / dokladu', hint: 'faktúra č. FV-2024-001', defaultOn: false }
     ]
+  },
+  {
+    id: 'obrazky',
+    label: 'Obrázky',
+    items: [
+      // Not detected in text: the format loaders drop the pictures (Word, Excel, PDF) when this is on.
+      { type: 'OBRAZOK', label: 'Logá, podpisy a pečiatky', hint: 'obrázky vo Worde, Exceli a PDF', defaultOn: true }
+    ]
   }
 ]
+
+/** Types added after the first release (OBRAZOK in 0.1.5). A selection saved by an older version does not
+ * know them yet, so they start at their default. */
+export const ADDED_TYPES: EntityType[] = ['OBRAZOK']
 
 export const DEFAULT_SELECTED: EntityType[] = ENTITY_GROUPS.flatMap((g) =>
   g.items.filter((i) => i.defaultOn).map((i) => i.type)

@@ -59,10 +59,13 @@ export async function processFiles(
       if (!kind) throw new Error('Nepodporovaný formát. Podporované sú PDF, DOCX, XLSX, JPG a PNG.')
       const buf = new Uint8Array(await readFile(input))
       let adapter: DocumentAdapter
-      if (kind === 'docx') adapter = await loadDocx(buf)
-      else if (kind === 'xlsx') adapter = await loadXlsx(buf)
+      // Logos, signatures and stamps go only when "OBRAZOK" is ticked.
+      const images = opts.types.includes('OBRAZOK')
+      if (kind === 'docx') adapter = await loadDocx(buf, { images })
+      else if (kind === 'xlsx') adapter = await loadXlsx(buf, { images })
       else {
         const ocrOpts = {
+          images,
           ocr: engines.ocr
             ? async (png: Uint8Array) => {
                 ocr ??= await engines.ocr!()

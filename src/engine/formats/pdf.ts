@@ -160,7 +160,8 @@ function detachField(root: MuPDF.PDFObject, field: MuPDF.PDFObject) {
 }
 
 /**
- * Logos, signatures and stamps identify the company or person as surely as their name does.
+ * Logos, signatures and stamps identify the company or person as surely as their name does. With `images`
+ * off (OBRAZOK unticked) only the notes, attachments and page thumbnails go.
  * - Signature/stamp annotations and digital signature fields (with the signer's name and certificate) go.
  * - Hidden-text annotations (notes, attachments) go; the remaining visible ones (FreeText, shapes) are baked
  *   into the page so their text is anonymized with the rest of it.
@@ -168,7 +169,7 @@ function detachField(root: MuPDF.PDFObject, field: MuPDF.PDFObject) {
  *   A page-sized image is the page itself (scan, background) and stays – reported, because a logo or a
  *   signature inside it cannot be told apart from the rest of the scan.
  */
-function removeImagesAndSignatures(mupdf: typeof MuPDF, doc: MuPDF.PDFDocument, warnings: string[]) {
+function removeImagesAndSignatures(mupdf: typeof MuPDF, doc: MuPDF.PDFDocument, warnings: string[], images: boolean) {
   const root = doc.getTrailer().get('Root')
   const count = doc.countPages()
   let notes = 0
@@ -180,6 +181,8 @@ function removeImagesAndSignatures(mupdf: typeof MuPDF, doc: MuPDF.PDFDocument, 
       page.deleteAnnotation(a)
       notes++
     }
+    page.getObject().delete('Thumb') // a small picture of the whole page
+    if (!images) continue
     for (const a of annots.filter((a) => SIGNATURE_ANNOTS.includes(a.getType()))) {
       page.deleteAnnotation(a)
       removed++
@@ -189,11 +192,12 @@ function removeImagesAndSignatures(mupdf: typeof MuPDF, doc: MuPDF.PDFDocument, 
       page.deleteAnnotation(w)
       removed++
     }
-    page.getObject().delete('Thumb') // a small picture of the whole page
   }
   const acro = root.get('AcroForm')
-  if (acro.isDictionary() && !(acro.get('Fields').length > 0)) acro.delete('SigFlags')
+  if (images && acro.isDictionary() && !(acro.get('Fields').length > 0)) acro.delete('SigFlags')
   doc.bake(true, false)
+  if (notes) warnings.push(`Odstránené poznámky a prílohy v PDF: ${notes}.`)
+  if (!images) return
 
   const font = new mupdf.Font('Helvetica')
   let fontRef: MuPDF.PDFObject | undefined
@@ -227,7 +231,6 @@ function removeImagesAndSignatures(mupdf: typeof MuPDF, doc: MuPDF.PDFDocument, 
     appendContent(doc, page, cs + 'Q\n', { FAnon: (fontRef ??= doc.addSimpleFont(font, 'Latin')) })
     removed += rects.length
   }
-  if (notes) warnings.push(`Odstránené poznámky a prílohy v PDF: ${notes}.`)
   if (removed) warnings.push(imagesRemovedWarning(removed))
   if (scans.length)
     warnings.push(
@@ -244,7 +247,10 @@ function boxOps(rect: Rect, label: string, widthAt1: (s: string) => number): str
   return cs + `BT 0 Tr /FAnon ${n(g.size)} Tf ${INK_RGB.join(' ')} rg 1 0 0 -1 ${n(g.x)} ${n(g.y)} Tm ${pdfString(label)} Tj ET\n`
 }
 
-export async function loadPdf(buf: Uint8Array, opts: { ocr?: OcrFn; onOcrPage?: (i: number, total: number) => void }): Promise<DocumentAdapter> {
+export async function loadPdf(
+  buf: Uint8Array,
+  opts: { images?: boolean; ocr?: OcrFn; onOcrPage?: (i: number, total: number) => void }
+): Promise<DocumentAdapter> {
   const mupdf = await loadMupdf()
   const base = mupdf.Document.openDocument(buf, 'application/pdf')
   if (base.needsPassword()) throw new Error('PDF je chránený heslom. Odstráňte heslo a skúste znova.')
@@ -255,7 +261,7 @@ export async function loadPdf(buf: Uint8Array, opts: { ocr?: OcrFn; onOcrPage?: 
   const warnings: string[] = []
   const count = doc.countPages()
 
-  removeImagesAndSignatures(mupdf, doc, warnings)
+  removeImagesAndSignatures(mupdf, doc, warnings, opts.images ?? true)
   const pages: PageText[] = []
   let ocrPages = 0
   const scanned: number[] = []

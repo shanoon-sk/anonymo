@@ -163,6 +163,8 @@ async function zipText(path: string): Promise<string> {
 }
 
 const noop = () => {}
+/** "Logá, podpisy a pečiatky" unticked. */
+const KEEP_IMAGES: AnonymizeOptions = { ...OPTS, types: DEFAULT_SELECTED.filter((t) => t !== 'OBRAZOK') }
 
 // ─── Tests ──────────────────────────────────────────────────────────────────
 
@@ -233,6 +235,35 @@ describe('DOCX', () => {
     expect(body).not.toMatch(/Alfa Beta|Podpis konate|title="Logo"/)
     expect(body.match(/descr="\[OBRAZOK\]"/g)).toHaveLength(3)
     expect(res.warnings.join(' ')).toContain('Odstránené obrázky (logá, podpisy, pečiatky): 3.')
+  })
+
+  it('keeps pictures when "Logá, podpisy a pečiatky" is unticked', async () => {
+    const input = join(dir, 'zmluva-logo-ponechat.docx')
+    await makeDocx(input)
+    const zip = await JSZip.loadAsync(await readFile(input))
+    zip.file('word/media/image1.png', new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9, 9, 9]))
+    const rels = (await zip.file('word/_rels/document.xml.rels')!.async('string')).replace(
+      '</Relationships>',
+      '<Relationship Id="rId7" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/image1.png"/></Relationships>'
+    )
+    zip.file('word/_rels/document.xml.rels', rels)
+    const docXml = (await zip.file('word/document.xml')!.async('string')).replace(
+      '<w:body>',
+      '<w:body><w:p><w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="952500" cy="476250"/><wp:docPr id="1" name="Obrázok 1" descr="Logo"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:blipFill><a:blip r:embed="rId7"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>'
+    )
+    zip.file('word/document.xml', docXml)
+    await writeFile(input, await zip.generateAsync({ type: 'uint8array' }))
+
+    const [res] = await processFiles([input], KEEP_IMAGES, null, {}, noop)
+    expect(res.error).toBeUndefined()
+    const out = await JSZip.loadAsync(await readFile(res.outputs[0]))
+    expect(out.file('word/media/image1.png')).not.toBeNull()
+    expect(out.file('word/media/anonymo.png')).toBeNull()
+    const body = await out.file('word/document.xml')!.async('string')
+    expect(body).toContain('r:embed="rId7"')
+    expect(body).not.toContain('[OBRAZOK]')
+    expect(body).toContain('[OSOBA_1]') // text is still anonymized
+    expect(res.warnings.join(' ')).not.toMatch(/obrázk/)
   })
 })
 
@@ -309,6 +340,30 @@ describe('XLSX', () => {
     const wb2 = new ExcelJS.Workbook()
     await wb2.xlsx.load((await readFile(res.outputs[0])) as unknown as ExcelJS.Buffer)
     expect(wb2.worksheets[0].getImages()).toHaveLength(1)
+  })
+
+  it('keeps images when "Logá, podpisy a pečiatky" is unticked', async () => {
+    const input = join(dir, 'vykaz-logo-ponechat.xlsx')
+    const wb = new ExcelJS.Workbook()
+    const ws = wb.addWorksheet('Výkaz')
+    ws.addRow(['Meno', 'Suma'])
+    ws.addRow(['Peter Malý', 10])
+    const png = mupdf.Document.openDocument(makeTextPdfDoc(['Logo']).saveToBuffer('').asUint8Array().slice(), 'application/pdf')
+      .loadPage(0)
+      .toPixmap(mupdf.Matrix.scale(0.1, 0.1), mupdf.ColorSpace.DeviceRGB, false)
+      .asPNG()
+    const id = wb.addImage({ buffer: Buffer.from(png) as unknown as ExcelJS.Buffer, extension: 'png' })
+    ws.addImage(id, { tl: { col: 3, row: 0 }, ext: { width: 120, height: 40 } })
+    await wb.xlsx.writeFile(input)
+    const before = await JSZip.loadAsync(await readFile(input))
+    const media = Object.keys(before.files).filter((f) => f.startsWith('xl/media/') && !before.files[f].dir)
+
+    const [res] = await processFiles([input], KEEP_IMAGES, null, {}, noop)
+    expect(res.error).toBeUndefined()
+    const out = await JSZip.loadAsync(await readFile(res.outputs[0]))
+    expect(Object.keys(out.files).filter((f) => f.startsWith('xl/media/') && !out.files[f].dir)).toEqual(media)
+    for (const f of media) expect(await out.file(f)!.async('uint8array')).toEqual(await before.file(f)!.async('uint8array'))
+    expect(res.warnings.join(' ')).not.toMatch(/obrázk/)
   })
 })
 
@@ -556,6 +611,44 @@ describe('PDF', () => {
     expect((out.loadPage(0) as mupdf.PDFPage).getAnnotations()).toEqual([])
     const raw = Buffer.from(out.saveToBuffer('decompress').asUint8Array()).toString('latin1')
     expect(raw).not.toMatch(/Jan Novak|Suhlasim|\/FT\s*\/Sig/)
+  })
+
+  it('keeps logos, stamps and signature fields when "Logá, podpisy a pečiatky" is unticked', async () => {
+    const input = join(dir, 'zmluva-logo-ponechat.pdf')
+    const doc = new mupdf.PDFDocument()
+    const font = doc.addSimpleFont(new mupdf.Font('Helvetica'), 'Latin')
+    const logo = doc.addImage(solidImage(40, 20, [200, 30, 30]))
+    const res = doc.addObject({ Font: { F1: font }, XObject: { Logo: logo } })
+    const content = ['q 100 0 0 50 50 750 cm /Logo Do Q', 'BT /F1 14 Tf 50 700 Td (Odberatel: Jan Novak, ICO 35763469) Tj ET'].join('\n')
+    doc.insertPage(-1, doc.addPage([0, 0, 595, 842], 0, res, content))
+    const page = doc.loadPage(0) as mupdf.PDFPage
+    const stamp = page.createAnnotation('Stamp')
+    stamp.setRect([50, 300, 200, 360])
+    stamp.setStampImage(solidImage(30, 10, [0, 120, 0]))
+    stamp.update()
+    const w = page.createAnnotation('Widget')
+    w.setRect([300, 600, 500, 650])
+    w.getObject().put('FT', doc.newName('Sig'))
+    w.getObject().put('T', doc.newString('Podpis1'))
+    const acro = doc.newDictionary()
+    const fields = doc.newArray()
+    fields.push(w.getObject())
+    acro.put('Fields', fields)
+    doc.getTrailer().get('Root').put('AcroForm', acro)
+    await writeFile(input, doc.saveToBuffer('compress').asUint8Array())
+
+    const [r] = await processFiles([input], KEEP_IMAGES, null, {}, noop)
+    expect(r.error).toBeUndefined()
+    const bytes = new Uint8Array(await readFile(r.outputs[0]))
+    const after = renderRgb(bytes)
+    expect(colored(after, [50, 42, 150, 92], [200, 30, 30])).toBeGreaterThan(4000) // logo
+    expect(colored(after, [50, 300, 200, 360], [0, 120, 0])).toBeGreaterThan(4000) // stamp (baked into the page)
+    const out = mupdf.Document.openDocument(bytes.slice(), 'application/pdf').asPDF()!
+    expect((out.loadPage(0) as mupdf.PDFPage).getWidgets().some((x) => x.getFieldType() === 'signature')).toBe(true)
+    const text = pdfText(bytes)
+    expect(text).not.toContain('[OBRAZOK]')
+    expect(text).toContain('[OSOBA_1]')
+    expect(r.warnings.join(' ')).not.toMatch(/obrázk/)
   })
 
   it('keeps a full-page scan but reports that logos/signatures inside it stay', async () => {
