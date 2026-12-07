@@ -6,8 +6,8 @@ import { parseLatest, UPDATE_ORIGIN, type UpdateInfo } from '../shared/update'
  * New versions, checked once per launch. The only network traffic the app makes:
  *
  * - Windows: electron-updater reads /latest.yml. On the user's click it downloads the new installer
- *   (only the changed blocks when the old version's .blockmap exists), runs it silently and starts the
- *   new version. Per-user NSIS install, so no UAC prompt.
+ *   (only the changed blocks when the old version's .blockmap exists), runs it with its progress
+ *   window and starts the new version. Per-user NSIS install, so no UAC prompt.
  * - macOS: GET /latest.json and a button that opens the DMG in the browser. Squirrel.Mac refuses to
  *   update an app without a Developer ID signature, which Anonymo does not have yet.
  *
@@ -62,8 +62,11 @@ export async function installUpdate(onProgress: (percent: number) => void): Prom
   } finally {
     autoUpdater.off('download-progress', h)
   }
-  // Silent install, then start the new version. The app's before-quit cleanup still runs.
-  autoUpdater.quitAndInstall(true, true)
+  // Not silent: the installer shows its progress window. A silent install of a ~300 MB package
+  // left the user tens of seconds with no app, no window and dead shortcuts (the old version is
+  // removed first), so it looked broken. Per-user install, so still no UAC prompt. Then start the
+  // new version. The app's before-quit cleanup still runs.
+  autoUpdater.quitAndInstall(false, true)
 }
 
 /** The renderer may only open the installer link this check produced, never an arbitrary URL. */
