@@ -343,18 +343,26 @@ const NUMBERED: [RegExp, EntityType | null][] = [
   [/zakon\p{L}*|vyhlas\p{L}*|nariaden\p{L}*|smernic\p{L}*|splatk\p{L}*|bod\p{L}*|ods|odsek\p{L}*|pism|clan\p{L}*|cl|priloh\p{L}*|stran\p{L}*|ponuk\p{L}*|polozk\p{L}*|riadok|riadku|tabulk\p{L}*|uznesen\p{L}*|sp|zn/u, null]
 ]
 const DOC_NUMBER = '(?:[A-Z]{1,4}[-/ ]?)?\\d[\\d/-]*\\d'
-/** "zmluva … č. 123", "faktúra za … č. FV-2024-001": the nearest numbered noun before the "č." decides. */
-const docNumberAfterMarker = new RegExp(`(?<![\\p{L}])(?:č|c|čís|číslo|no|nr)\\.?\\s*:?\\s*(${DOC_NUMBER})(?![\\d\\p{L}]|[.,]\\d)`, 'dgiu')
+/**
+ * "zmluva … č. 123", "faktúra za … č. FV-2024-001": the nearest numbered noun before the "č." decides.
+ * Longest marker first: with "c" tried first, "cislo 9006978" read as the number "islo 9006978".
+ */
+const docNumberAfterMarker = new RegExp(`(?<![\\p{L}])(?:číslo|cislo|čís|cis|č|c|no|nr)\\.?\\s*:?\\s*(${DOC_NUMBER})(?![\\d\\p{L}]|[.,]\\d)`, 'dgiu')
 /** Table/label form: "Číslo zmluvy: 123", "Číslo faktúry\n2024015". */
 const docNumberLabel = new RegExp(
   `(?<![\\p{L}])(?:číslo|č\\.)\\s+(zmluvy|faktúry|dokladu|dobropisu|objednávky)\\s*:?${HS}*\\n?${HS}*(${DOC_NUMBER})(?![\\d\\p{L}]|[.,]\\d)`,
   'dgiu'
 )
-/** Headings like "Faktúra 2026008", "Dobropis č. 12/2024". */
+/**
+ * Headings like "Faktúra 2026008", "Dobropis č. 12/2024", and the same noun in any case or typed
+ * without diacritics, as people write it in a message: "pošli faktúru 2026/0154", "zmluvu číslo 9006978".
+ * Not an amount ("faktúru 1250 €") and not a bare year ("faktúry 2026").
+ */
 const docNumberHeading = new RegExp(
-  `(?<![\\p{L}])(faktúra|dobropis|zmluva)${HS}+(?:(?:č|číslo)\\.?${HS}*:?${HS}*)?(${DOC_NUMBER})(?![\\d\\p{L}]|[.,]\\d)`,
+  `(?<![\\p{L}])(fakt[uú]r\\p{L}*|dobropis\\p{L}*|zmluv\\p{L}*)${HS}+(?:(?:číslo|cislo|čís|cis|č|c)\\.?${HS}*:?${HS}*)?(${DOC_NUMBER})(?![\\d\\p{L}]|[.,]\\d)(?!${HS}*(?:€|eur|kč|czk|%))`,
   'dgiu'
 )
+const BARE_YEAR = /^(?:19|20)\d\d$/
 const docNumbers: Recognizer = {
   name: 'cislo-dokladu',
   types: ['ZMLUVA', 'FAKTURA'],
@@ -369,6 +377,7 @@ const docNumbers: Recognizer = {
     }
     for (const m of text.matchAll(docNumberHeading)) {
       const [s, e] = span(m, 2)
+      if (BARE_YEAR.test(m[2])) continue
       push(s, e, /^zmluv/iu.test(m[1]) ? 'ZMLUVA' : 'FAKTURA')
     }
     for (const m of text.matchAll(docNumberAfterMarker)) {
