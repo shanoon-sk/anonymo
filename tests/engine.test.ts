@@ -197,6 +197,18 @@ describe('contract and invoice numbers', () => {
     )
   })
 
+  it('the noun in any case or without diacritics, as typed in a message', async () => {
+    const t = 'pošli faktúru 2026/0154, k faktúre č. 2026/0155 a zmluvu cislo 9006978; faktura 2026/0156'
+    expect(await out(t, DOCS)).toBe(
+      'pošli faktúru [FAKTURA_1], k faktúre č. [FAKTURA_2] a zmluvu cislo [ZMLUVA_1]; faktura [FAKTURA_3]'
+    )
+  })
+
+  it('not an amount or a year after the noun', async () => {
+    const t = 'faktúru 1250 € uhradil, faktúry 2026 sú v priečinku, zmluvy 300 eur mesačne'
+    expect(await out(t, DOCS)).toBe(t)
+  })
+
   it('invoice and tax document numbers', async () => {
     const t =
       'Zálohová faktúra č. 30260001 zo dňa 01. 09. 2026. Faktúra – daňový doklad k prijatej platbe č. 2026006: preddavok. ' +
